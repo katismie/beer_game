@@ -32,6 +32,7 @@
       -moz-appearance: textfield;
     }
   </style>
+  <script defer src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
 </head>
 <body class="min-h-screen flex flex-col">
 
@@ -88,6 +89,12 @@
 
   <!-- HAUPTBEREICH -->
   <main class="max-w-7xl w-full mx-auto px-4 py-5 flex-1 space-y-6">
+    <section aria-label="Online-Spiel" class="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap items-center gap-3">
+      <button id="room-create" type="button" class="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Online-Raum erstellen</button>
+      <a id="room-invite" hidden class="rounded-lg bg-blue-100 px-3 py-2 text-sm font-bold text-blue-800">Einladungslink kopieren</a>
+      <span id="room-status" role="status" class="text-sm text-slate-700">Lokal · Online-Raum für bis zu vier Personen erstellen</span>
+    </section>
+
 
     <!-- SCHNELL-ANLEITUNG & PARAMETER-LEISTE -->
     <section class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -311,7 +318,7 @@
     // =========================================================================
     // RECOMMENDER SYSTEM & BERECHNUNGSLOGIK (ANTI-BULLWHIP)
     // =========================================================================
-    function recalculateAll() {
+    function game_recalculateAll() {
       const targetInv = parseInt(document.getElementById('param-target-inv').value, 10) || 12;
       const alpha = parseFloat(document.getElementById('param-alpha').value) || 0.35;
 
@@ -340,7 +347,7 @@
         if (rec < 0) rec = 0;
 
         s.recommendedOrder = rec;
-        if (!s.orderSubmitted) {
+        if (!s.orderSubmitted && !(peer && s.manualOrder)) {
           s.plannedOrder = rec;
         }
       });
@@ -351,7 +358,7 @@
     // =========================================================================
     // INTERAKTIVE BENUTZERAKTIONEN (SCRATCH-ARTIGE BUTTONS)
     // =========================================================================
-    function setRetailerDemand(val) {
+    function game_setRetailerDemand(val) {
       if (state.finished) return;
       const cleanVal = Math.max(0, Math.min(99, parseInt(val, 10) || 0));
       state.stages.eh.incomingOrder = cleanVal;
@@ -359,34 +366,37 @@
       recalculateAll();
     }
 
-    function adjustRetailerDemand(delta) {
+    function game_adjustRetailerDemand(delta) {
       const current = state.stages.eh.incomingOrder || 0;
       setRetailerDemand(current + delta);
     }
 
-    function setPlannedOrder(stageId, val) {
+    function game_setPlannedOrder(stageId, val) {
       if (state.finished || state.stages[stageId].orderSubmitted) return;
       const cleanVal = Math.max(0, Math.min(99, parseInt(val, 10) || 0));
       state.stages[stageId].plannedOrder = cleanVal;
+      if (peer) state.stages[stageId].manualOrder = true;
       renderAll();
     }
 
-    function adjustPlannedOrder(stageId, delta) {
+    function game_adjustPlannedOrder(stageId, delta) {
       const current = state.stages[stageId].plannedOrder || 0;
       setPlannedOrder(stageId, current + delta);
     }
 
-    function applyRecommendation(stageId) {
+    function game_applyRecommendation(stageId) {
       const s = state.stages[stageId];
       if (state.finished || s.orderSubmitted) return;
       s.plannedOrder = s.recommendedOrder;
+      if (peer) s.manualOrder = true;
       renderAll();
       showToast(`Empfehlung (${s.recommendedOrder} KK) für ${getStageName(stageId)} übernommen.`);
     }
 
-    function submitOrder(stageId) {
+    function game_submitOrder(stageId) {
       if (state.finished) return;
       const s = state.stages[stageId];
+      if (peer && s.orderSubmitted) return;
       if (!s.demandEntered) {
         showToast(`Bitte zuerst warten, bis der Bedarf für ${getStageName(stageId)} vorliegt.`);
         return;
@@ -411,13 +421,13 @@
       showToast(`✅ ${getStageName(stageId)}: Bestellung über ${orderQty} KK abgeschickt!`);
     }
 
-    function unlockOrder(stageId) {
+    function game_unlockOrder(stageId) {
       if (state.finished) return;
       state.stages[stageId].orderSubmitted = false;
       renderAll();
     }
 
-    function acceptAndSubmitAll() {
+    function game_acceptAndSubmitAll() {
       if (state.finished) return;
       // Nacheinander von Einzelhandel bis Produktion Vorschläge übernehmen & abschicken
       ['eh', 'gh', 'di', 'pr'].forEach(id => {
@@ -434,7 +444,7 @@
     // =========================================================================
     // WOCHENABSCHLUSS & MATERIALFLUSS-SIMULATION (SCHRITTE 1–8)
     // =========================================================================
-    function completeWeek() {
+    function game_completeWeek() {
       if (state.finished) return;
       const allSubmitted = STAGE_CONFIG.every(c => state.stages[c.id].orderSubmitted);
       if (!allSubmitted) {
@@ -517,6 +527,7 @@
       state.week += 1;
       ['eh', 'gh', 'di', 'pr'].forEach(id => {
         state.stages[id].orderSubmitted = false;
+        delete state.stages[id].manualOrder;
         if (id !== 'eh') {
           state.stages[id].incomingOrder = null;
           state.stages[id].demandEntered = false;
@@ -713,10 +724,11 @@
         return;
       }
 
+      nextBtn.textContent = 'Woche abschließen';
       if (submittedCount === 4) {
-        nextBtn.disabled = false;
+        nextBtn.disabled = joiningRoom;
         titleEl.textContent = `Alle 4 Bestellungen für Woche ${state.week} liegen vor!`;
-        subEl.textContent = 'Klickt auf „Woche abschließen“, um Lieferungen und Kosten zu verbuchen.';
+        subEl.textContent = joiningRoom ? 'Der Gastgeber schließt die Woche ab.' : 'Klickt auf „Woche abschließen“, um Lieferungen und Kosten zu verbuchen.';
         dotEl.className = 'w-4 h-4 rounded-full bg-emerald-500 shrink-0';
       } else {
         nextBtn.disabled = true;
@@ -843,7 +855,7 @@
     let timerSeconds = 60;
     let timerInterval = null;
 
-    function toggleTimer() {
+    function game_toggleTimer() {
       const btn = document.getElementById('timer-toggle-btn');
       if (timerInterval) {
         stopTimer();
@@ -857,6 +869,7 @@
             stopTimer();
             showToast('⏰ 1 Minute abgelaufen! Bitte Woche jetzt abschließen.');
           }
+          if (guests.size) publishRoomState();
         }, 1000);
         btn.textContent = 'Pause';
       }
@@ -939,16 +952,264 @@
       modal.classList.remove('flex');
     }
 
-    function confirmReset() {
+    function game_confirmReset() {
       closeResetModal();
       resetTimer();
       initState();
       showToast('↺ Simulation auf Woche 1 zurückgesetzt.');
     }
 
-    // Start beim Laden der Seite
+
+    const roomStatus = document.getElementById('room-status');
+    const roomCreate = document.getElementById('room-create');
+    const roomInvite = document.getElementById('room-invite');
+    const roomIdPattern = /^beer-game-[a-f0-9-]{36}$/;
+    const guests = new Set();
+    let peer = null;
+    let hostConnection = null;
+    let joiningRoom = false;
+    let roomEpoch = 0;
+    let applyingAction = false;
+
+    function sendRoomMessage(connection, message) {
+      if (!connection?.open) return;
+      connection.send(message);
+    }
+
+    function roomSnapshot() {
+      return {
+        type: 'state',
+        epoch: roomEpoch,
+        game: state,
+        target: document.getElementById('param-target-inv').value,
+        alpha: document.getElementById('param-alpha').value,
+        seconds: timerSeconds,
+        timerLabel: document.getElementById('timer-toggle-btn').textContent
+      };
+    }
+
+    function publishRoomState() {
+      const snapshot = roomSnapshot();
+      for (const guest of guests) sendRoomMessage(guest, snapshot);
+    }
+
+    function receiveRoomState(message) {
+      const redraw = !hostConnection.readyForGame || JSON.stringify(state) !== JSON.stringify(message.game);
+      hostConnection.readyForGame = true;
+      roomCreate.hidden = true;
+      state = message.game;
+      roomEpoch = message.epoch;
+      document.getElementById('param-target-inv').value = message.target;
+      document.getElementById('param-alpha').value = message.alpha;
+      timerSeconds = message.seconds;
+      document.getElementById('timer-toggle-btn').textContent = message.timerLabel;
+      updateTimerUI();
+      if (redraw) {
+        closeResetModal();
+        renderAll();
+      }
+      roomStatus.textContent = 'Verbunden · gemeinsame Partie';
+    }
+
+    function showHostStatus() {
+      const count = guests.size + 1;
+      roomStatus.textContent = 'Online-Raum · ' + count + ' verbunden · Tab geöffnet lassen';
+    }
+
+    function acceptRoomGuest(connection) {
+      connection.on('open', () => {
+        if (guests.size >= 3) {
+          sendRoomMessage(connection, { type: 'full' });
+          return;
+        }
+        guests.add(connection);
+        showHostStatus();
+        sendRoomMessage(connection, roomSnapshot());
+      });
+      const removeGuest = () => {
+        if (guests.delete(connection)) showHostStatus();
+      };
+      connection.on('close', removeGuest);
+      connection.on('error', removeGuest);
+      connection.on('data', message => {
+        if (!guests.has(connection) || message?.type !== 'action') return;
+        if (message.epoch !== roomEpoch || message.week !== state.week) {
+          sendRoomMessage(connection, roomSnapshot());
+          return;
+        }
+        const { name, args } = message;
+        if (!validGuestAction(name, args)) return;
+        runGameAction(name, args);
+      });
+    }
+
+    function validGuestAction(name, args) {
+      if (!Array.isArray(args)) return false;
+      const isStage = id => STAGE_CONFIG.some(stage => stage.id === id);
+      const isQuantity = value => (typeof value === 'string' && /^-?\d{0,7}$/.test(value)) ||
+        (Number.isSafeInteger(value) && Math.abs(value) <= 9999999);
+      switch (name) {
+        case 'setRetailerDemand': return args.length === 1 && isQuantity(args[0]);
+        case 'adjustRetailerDemand': return args.length === 1 && (args[0] === 1 || args[0] === -1);
+        case 'setPlannedOrder': return args.length === 2 && isStage(args[0]) && isQuantity(args[1]);
+        case 'adjustPlannedOrder': return args.length === 2 && isStage(args[0]) && (args[1] === 1 || args[1] === -1);
+        case 'applyRecommendation':
+        case 'submitOrder':
+        case 'unlockOrder': return args.length === 1 && isStage(args[0]);
+        default: return false;
+      }
+    }
+
+    function configureRoomControls() {
+      for (const id of ['param-target-inv', 'param-alpha', 'accept-all-btn', 'timer-toggle-btn']) {
+        document.getElementById(id).disabled = true;
+      }
+      document.querySelector('[onclick="openResetModal()"]').disabled = true;
+    }
+
+    function startRoom(invitationId) {
+      if (peer) return;
+      if (typeof Peer === 'undefined') {
+        roomStatus.textContent = 'Online-Verbindung nicht verfügbar. Bitte Seite neu laden.';
+        return;
+      }
+      joiningRoom = Boolean(invitationId);
+      const roomId = invitationId || 'beer-game-' + crypto.randomUUID();
+      roomCreate.disabled = true;
+      roomStatus.textContent = 'Verbindung wird aufgebaut …';
+      peer = joiningRoom ? new Peer() : new Peer(roomId);
+      const activePeer = peer;
+
+      function failRoom(text) {
+        if (peer !== activePeer) return;
+        peer = null;
+        hostConnection = null;
+        activePeer.destroy();
+        guests.clear();
+        roomInvite.hidden = true;
+        roomCreate.disabled = false;
+        roomCreate.hidden = false;
+        roomStatus.textContent = text;
+      }
+
+      const connectTimeout = setTimeout(() => {
+        if (joiningRoom ? !hostConnection?.readyForGame : roomInvite.hidden) {
+          failRoom('Verbindung fehlgeschlagen. Bitte erneut versuchen.');
+        }
+      }, 20000);
+
+      peer.on('error', () => {
+        clearTimeout(connectTimeout);
+        if (!joiningRoom && !roomInvite.hidden) {
+          roomStatus.textContent = 'Neue Verbindungen sind zurzeit nicht verfügbar.';
+        } else {
+          failRoom('Verbindung fehlgeschlagen. Ist der Raum beim Gastgeber noch geöffnet?');
+        }
+      });
+      peer.on('disconnected', () => {
+        if (peer === activePeer && !activePeer.destroyed) activePeer.reconnect();
+      });
+
+      if (!joiningRoom) {
+        peer.on('connection', acceptRoomGuest);
+        peer.on('open', () => {
+          clearTimeout(connectTimeout);
+          const invitation = new URL(location.href);
+          invitation.hash = 'room=' + roomId;
+          roomInvite.href = invitation.href;
+          roomInvite.hidden = false;
+          roomCreate.hidden = true;
+          showHostStatus();
+        });
+        return;
+      }
+
+      peer.on('open', () => {
+        const connection = activePeer.connect(roomId, { reliable: true });
+        hostConnection = connection;
+        connection.on('data', message => {
+          if (hostConnection !== connection) return;
+          if (message?.type === 'full') {
+            clearTimeout(connectTimeout);
+            failRoom('Der Raum ist voll (maximal vier Personen).');
+          } else if (message?.type === 'state') {
+            clearTimeout(connectTimeout);
+            receiveRoomState(message);
+          }
+        });
+        const disconnected = () => {
+          clearTimeout(connectTimeout);
+          failRoom('Verbindung getrennt. Klicke auf „Raum beitreten“, um es erneut zu versuchen.');
+        };
+        connection.on('close', disconnected);
+        connection.on('error', disconnected);
+      });
+    }
+
+    function runGameAction(name, args) {
+      if (applyingAction) return gameActions[name](...args);
+      if (joiningRoom) {
+        if (hostConnection?.readyForGame && validGuestAction(name, args)) {
+          sendRoomMessage(hostConnection, { type: 'action', name, args, epoch: roomEpoch, week: state.week });
+        }
+        return;
+      }
+      applyingAction = true;
+      try {
+        if (name === 'confirmReset') roomEpoch++;
+        return gameActions[name](...args);
+      } finally {
+        applyingAction = false;
+        if (guests.size) publishRoomState();
+      }
+    }
+
+    const gameActions = Object.freeze({
+      recalculateAll: game_recalculateAll,
+      setRetailerDemand: game_setRetailerDemand,
+      adjustRetailerDemand: game_adjustRetailerDemand,
+      setPlannedOrder: game_setPlannedOrder,
+      adjustPlannedOrder: game_adjustPlannedOrder,
+      applyRecommendation: game_applyRecommendation,
+      submitOrder: game_submitOrder,
+      unlockOrder: game_unlockOrder,
+      acceptAndSubmitAll: game_acceptAndSubmitAll,
+      completeWeek: game_completeWeek,
+      toggleTimer: game_toggleTimer,
+      confirmReset: game_confirmReset
+    });
+    function recalculateAll(...args) { return runGameAction('recalculateAll', args); }
+    function setRetailerDemand(...args) { return runGameAction('setRetailerDemand', args); }
+    function adjustRetailerDemand(...args) { return runGameAction('adjustRetailerDemand', args); }
+    function setPlannedOrder(...args) { return runGameAction('setPlannedOrder', args); }
+    function adjustPlannedOrder(...args) { return runGameAction('adjustPlannedOrder', args); }
+    function applyRecommendation(...args) { return runGameAction('applyRecommendation', args); }
+    function submitOrder(...args) { return runGameAction('submitOrder', args); }
+    function unlockOrder(...args) { return runGameAction('unlockOrder', args); }
+    function acceptAndSubmitAll(...args) { return runGameAction('acceptAndSubmitAll', args); }
+    function completeWeek(...args) { return runGameAction('completeWeek', args); }
+    function toggleTimer(...args) { return runGameAction('toggleTimer', args); }
+    function confirmReset(...args) { return runGameAction('confirmReset', args); }
+
     window.onload = function () {
       initState();
+      const invitationId = new URLSearchParams(location.hash.slice(1)).get('room');
+      if (roomIdPattern.test(invitationId || '')) {
+        joiningRoom = true;
+        configureRoomControls();
+        roomCreate.textContent = 'Raum beitreten';
+        startRoom(invitationId);
+      }
+      roomCreate.addEventListener('click', () => startRoom(invitationId));
+      roomInvite.addEventListener('click', async event => {
+        event.preventDefault();
+        try {
+          await navigator.clipboard.writeText(roomInvite.href);
+          showToast('Einladungslink kopiert.');
+        } catch {
+          window.prompt('Einladungslink kopieren:', roomInvite.href);
+        }
+      });
     };
   </script>
 </body>
