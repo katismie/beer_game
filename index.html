@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Beer Game Cockpit – Team 1 (HSD)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+    /* Scratch-artige, griffige 3D-Buttons */
+    .block-btn {
+      transition: transform 0.08s ease, box-shadow 0.08s ease;
+    }
+    .block-btn:active:not(:disabled) {
+      transform: translateY(2px);
+    }
+    .stage-card {
+      transition: all 0.2s ease;
+    }
+    /* Verstecke native Zahl-Pfeile für cleanes UI */
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type=number] {
+      -moz-appearance: textfield;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- TOP NAVIGATION & LIVE KPI BAR -->
+  <header class="bg-slate-900 text-white shadow-lg sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Logo & Team Info -->
+      <div class="flex items-center gap-3">
+        <div class="bg-amber-500 text-slate-950 font-extrabold px-3 py-1.5 rounded-xl text-lg shadow">
+          🍺 Beer Game
+        </div>
+        <div>
+          <h1 class="font-bold text-base sm:text-lg leading-tight">Supply Chain Cockpit – Team 1</h1>
+          <p class="text-xs text-slate-400">HSD • Digitale Transformation industrieller Prozesse</p>
+        </div>
+      </div>
+
+      <!-- Zentrale Kennzahlen: Woche, Timer, Gesamtkosten -->
+      <div class="flex flex-wrap items-center gap-3 sm:gap-5">
+        <!-- Aktuelle Woche -->
+        <div class="bg-slate-800 border border-slate-700 px-3.5 py-1.5 rounded-xl text-center">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Aktuelle Runde</div>
+          <div class="text-lg sm:text-xl font-extrabold text-amber-400">
+            Woche <span id="week-display">1</span> <span class="text-xs font-normal text-slate-400">/ 26</span>
+          </div>
+        </div>
+
+        <!-- 60s Runden-Timer (für das 1-Minuten-Limit am 17.12.2026) -->
+        <div class="bg-slate-800 border border-slate-700 px-3.5 py-1.5 rounded-xl flex items-center gap-3">
+          <div>
+            <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">1-Min-Limit</div>
+            <div id="timer-display" class="text-lg sm:text-xl font-extrabold font-mono text-emerald-400">01:00</div>
+          </div>
+          <button id="timer-toggle-btn" onclick="toggleTimer()" class="block-btn bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-2 rounded-lg shadow">
+            Start
+          </button>
+        </div>
+
+        <!-- Gesamtkosten Supply Chain -->
+        <div class="bg-slate-800 border border-slate-700 px-3.5 py-1.5 rounded-xl text-center">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Gesamtkosten Kette</div>
+          <div class="text-lg sm:text-xl font-extrabold text-white">
+            <span id="total-cost-display">0</span> €
+          </div>
+        </div>
+
+        <!-- Reset Button -->
+        <button onclick="openResetModal()" class="block-btn bg-slate-700 hover:bg-rose-600 text-slate-200 hover:text-white text-xs font-semibold px-3 py-2 rounded-xl border border-slate-600">
+          ↺ Neu starten
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- HAUPTBEREICH -->
+  <main class="max-w-7xl w-full mx-auto px-4 py-5 flex-1 space-y-6">
+
+    <!-- SCHNELL-ANLEITUNG & PARAMETER-LEISTE -->
+    <section class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div class="flex items-start sm:items-center gap-3">
+        <span class="bg-blue-100 text-blue-700 font-extrabold px-2.5 py-1 rounded-lg text-sm shrink-0">Ablauf</span>
+        <p class="text-sm text-slate-600">
+          <strong class="text-slate-900">1.</strong> Einzelhandel gibt physischen Kundenbedarf ein →
+          <strong class="text-slate-900">2.</strong> Jede Rolle prüft Bestände & übernimmt die <span class="text-blue-600 font-semibold">Recommender-Empfehlung</span> →
+          <strong class="text-slate-900">3.</strong> Bestellung abschicken & Woche abschließen.
+        </p>
+      </div>
+
+      <!-- Recommender Feinjustierung (wie Parameter-Blöcke) -->
+      <div class="flex flex-wrap items-center gap-3 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 shrink-0">
+        <span class="text-xs font-bold text-slate-500 uppercase">Recommender-Regler:</span>
+        <label class="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+          Zielbestand:
+          <input id="param-target-inv" type="number" value="12" min="0" max="50" onchange="recalculateAll()" class="w-12 text-center font-bold bg-white border border-slate-300 rounded-lg py-1 text-slate-900">
+          <span>KK</span>
+        </label>
+        <label class="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+          Glättung:
+          <select id="param-alpha" onchange="recalculateAll()" class="bg-white border border-slate-300 rounded-lg px-2 py-1 font-bold text-slate-900">
+            <option value="0.25">Sanft (25%)</option>
+            <option value="0.35" selected>Ausgewogen (35%)</option>
+            <option value="0.50">Reaktiv (50%)</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <!-- DIE 4 ROLLEN-KACHELN (SCRATCH-BLOCK-DESIGN) -->
+    <section id="stages-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+      <!-- Wird dynamisch per JavaScript gerendert -->
+    </section>
+
+    <!-- ZENTRALER AKTIONS-BLOCK: WOCHE ABSCHLIESSEN -->
+    <section class="bg-white rounded-2xl p-4 sm:p-5 shadow-md border-2 border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div id="status-indicator" class="w-4 h-4 rounded-full bg-amber-400 animate-pulse shrink-0"></div>
+        <div>
+          <h2 id="round-status-title" class="font-bold text-slate-900 text-base">Warte auf Eingaben der 4 Stufen...</h2>
+          <p id="round-status-sub" class="text-xs text-slate-500">Sobald alle 4 Bestellungen abgeschickt wurden, kann die Woche abgeschlossen werden.</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3 w-full sm:w-auto">
+        <button id="accept-all-btn" onclick="acceptAndSubmitAll()" class="block-btn flex-1 sm:flex-initial bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm px-4 py-3.5 rounded-xl shadow">
+          ⚡ Alle Empfehlungen übernehmen
+        </button>
+        <button id="next-week-btn" onclick="completeWeek()" disabled class="block-btn flex-1 sm:flex-initial bg-emerald-600 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed hover:bg-emerald-500 text-white font-extrabold text-sm sm:text-base px-6 py-3.5 rounded-xl shadow-lg">
+          Woche abschließen ➔
+        </button>
+      </div>
+    </section>
+
+    <!-- TRANSPARENZ-BEREICH: CHARTS & DIGITALES STATISTIKBLATT -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <!-- Tabs -->
+      <div class="flex border-b border-slate-200 bg-slate-50">
+        <button id="tab-btn-charts" onclick="switchTab('charts')" class="px-5 py-3.5 text-sm font-bold border-b-2 border-blue-600 text-blue-700 bg-white">
+          📊 Transparenz-Dashboard & Bullwhip-Check
+        </button>
+        <button id="tab-btn-log" onclick="switchTab('log')" class="px-5 py-3.5 text-sm font-bold border-b-2 border-transparent text-slate-600 hover:text-slate-900">
+          📋 Digitales Statistikblatt (Woche 0–26)
+        </button>
+      </div>
+
+      <!-- TAB 1: CHARTS -->
+      <div id="tab-charts" class="p-5 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-bold text-slate-900">Bestellmengen im Zeitverlauf (Anti-Bullwhip-Überwachung)</h3>
+            <p class="text-xs text-slate-500">Vergleich zwischen Kundenbedarf und den Bestellungen aller 4 Supply-Chain-Stufen</p>
+          </div>
+          <div class="flex flex-wrap gap-3 text-xs font-semibold">
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-slate-900 inline-block"></span> Endkunde</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-blue-600 inline-block"></span> Einzelhandel</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-emerald-600 inline-block"></span> Großhandel</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-amber-500 inline-block"></span> Distribution</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-rose-600 inline-block"></span> Produktion</span>
+          </div>
+        </div>
+
+        <!-- Responsiver SVG-Chart -->
+        <div class="w-full bg-slate-50 rounded-xl border border-slate-200 p-3">
+          <svg id="orders-chart" viewBox="0 0 800 240" class="w-full h-56 overflow-visible"></svg>
+        </div>
+
+        <!-- Vergleich zu Team Hoch -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div class="text-xs font-semibold text-slate-500">Referenz „Team Hoch“ (Simulation 1)</div>
+            <div class="text-xl font-extrabold text-rose-600 mt-0.5">4.576 €</div>
+            <div class="text-xs text-slate-500 mt-1">Starke Bestellsprünge bis 50 KK & hohe Rückstände</div>
+          </div>
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div class="text-xs font-semibold text-slate-500">Referenz „Team Z“ (Benchmark)</div>
+            <div class="text-xl font-extrabold text-emerald-600 mt-0.5">528 €</div>
+            <div class="text-xs text-slate-500 mt-1">Ruhige Bestellmengen nahe am echten Bedarf</div>
+          </div>
+          <div class="bg-blue-50 border border-blue-200 rounded-xl p-3.5">
+            <div class="text-xs font-semibold text-blue-700">Aktuelle Kosten Team 1 (Live)</div>
+            <div id="benchmark-current-cost" class="text-xl font-extrabold text-blue-900 mt-0.5">0 €</div>
+            <div id="benchmark-diff" class="text-xs text-blue-700 mt-1">Bereit für Runde 1</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: DIGITALES STATISTIKBLATT -->
+      <div id="tab-log" class="p-5 hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="font-bold text-slate-900">Digitales Statistikblatt – Alle Stufen</h3>
+            <p class="text-xs text-slate-500">Vollständige Dokumentation für die Auswertung (Lager: 1,00 €/KK/Wo. • Rückstand: 2,00 €/KK/Wo.)</p>
+          </div>
+          <button onclick="exportCSV()" class="block-btn bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow">
+            ⬇ Als CSV / Excel exportieren
+          </button>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-xs text-left border-collapse">
+            <thead class="bg-slate-100 text-slate-700 uppercase font-bold border-b border-slate-200">
+              <tr>
+                <th class="py-2.5 px-3">Woche</th>
+                <th class="py-2.5 px-3">Kundenbedarf</th>
+                <th class="py-2.5 px-3 text-blue-700">EH Bestand / Rückst. / Best.</th>
+                <th class="py-2.5 px-3 text-emerald-700">GH Bestand / Rückst. / Best.</th>
+                <th class="py-2.5 px-3 text-amber-700">DI Bestand / Rückst. / Best.</th>
+                <th class="py-2.5 px-3 text-rose-700">PR Bestand / Rückst. / Best.</th>
+                <th class="py-2.5 px-3 text-right">Wochenkosten</th>
+                <th class="py-2.5 px-3 text-right">Kumuliert</th>
+              </tr>
+            </thead>
+            <tbody id="stats-table-body" class="divide-y divide-slate-200">
+              <!-- Wird per JS befüllt -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- BENUTZERDEFINIERTER HINWEIS-TOAST (KEIN alert()) -->
+  <div id="toast" class="fixed bottom-5 right-5 bg-slate-900 text-white text-sm font-semibold px-4 py-3 rounded-xl shadow-xl border border-slate-700 transform translate-y-20 opacity-0 transition-all duration-300 z-50">
+    Nachricht
+  </div>
+
+  <!-- BENUTZERDEFINIERTER RESET-DIALOG (KEIN confirm()) -->
+  <div id="reset-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
+      <h3 class="text-lg font-extrabold text-slate-900">Simulation neu starten?</h3>
+      <p class="text-sm text-slate-600">Alle bisherigen Wochen, Bestellungen und Kosten werden auf den Startzustand (Woche 1, 12 KK Lager) zurückgesetzt.</p>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeResetModal()" class="block-btn px-4 py-2 rounded-xl text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200">Abbrechen</button>
+        <button onclick="confirmReset()" class="block-btn px-4 py-2 rounded-xl text-sm font-bold text-white bg-rose-600 hover:bg-rose-500">Ja, zurücksetzen</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // DATENMODELL & INITIALZUSTAND (gemäß Vorlesungsfolien Beer Game HSD)
+    // =========================================================================
+    const MAX_WEEKS = 26;
+    const STAGE_CONFIG = [
+      { id: 'eh', name: 'Einzelhandel', subtitle: 'LA BOTTEGA', color: 'blue', badgeBg: 'bg-blue-600', lightBg: 'bg-blue-50', border: 'border-blue-300', isRetailer: true },
+      { id: 'gh', name: 'Großhandel', subtitle: 'Stufe 2', color: 'emerald', badgeBg: 'bg-emerald-600', lightBg: 'bg-emerald-50', border: 'border-emerald-300', isRetailer: false },
+      { id: 'di', name: 'Distribution', subtitle: 'Zentrallager', color: 'amber', badgeBg: 'bg-amber-500', lightBg: 'bg-amber-50', border: 'border-amber-300', isRetailer: false },
+      { id: 'pr', name: 'Produktion', subtitle: 'Brauerei', color: 'rose', badgeBg: 'bg-rose-600', lightBg: 'bg-rose-50', border: 'border-rose-300', isRetailer: false }
+    ];
+
+    let state = {};
+
+    function initState() {
+      state = {
+        week: 1,
+        finished: false,
+        stages: {
+          eh: createStageState(),
+          gh: createStageState(),
+          di: createStageState(),
+          pr: createStageState()
+        },
+        history: [
+          {
+            week: 0,
+            customerDemand: 4,
+            weekCost: 0,
+            cumCost: 0,
+            eh: { inv: 12, back: 0, order: 4, shipped: 4 },
+            gh: { inv: 12, back: 0, order: 4, shipped: 4 },
+            di: { inv: 12, back: 0, order: 4, shipped: 4 },
+            pr: { inv: 12, back: 0, order: 4, shipped: 4 }
+          }
+        ]
+      };
+      // Einzelhandel startet mit physischem Standard-Kundenbedarf 4 (kann jederzeit geändert werden)
+      state.stages.eh.incomingOrder = 4;
+      state.stages.eh.demandEntered = true;
+      recalculateAll();
+    }
+
+    function createStageState() {
+      return {
+        inventory: 12,          // Startbestand laut Folie 8: 12 KK
+        backlog: 0,             // Rückstand laut Folie 8: 0 KK
+        incomingDelay: 4,       // Wareneingang (kommt nächste Woche ins Lager): 4 KK
+        transportDelay: 4,      // Transport / Produktion (kommt in 2 Wochen): 4 KK
+        incomingOrder: null,    // Eingehende Bestellung des Kunden in dieser Woche
+        demandEntered: false,   // Hat der vorgelagerte Kunde schon bestellt?
+        smoothedDemand: 4,      // Geglättete Nachfrage für Recommender System
+        recommendedOrder: 4,    // Berechneter Vorschlag
+        plannedOrder: 4,        // Aktuell im Eingabefeld stehende Bestellung
+        orderSubmitted: false,  // Wurde Bestellung in dieser Woche abgeschickt?
+        cumCost: 0              // Kumulierte Kosten dieser Stufe
+      };
+    }
+
+    // =========================================================================
+    // RECOMMENDER SYSTEM & BERECHNUNGSLOGIK (ANTI-BULLWHIP)
+    // =========================================================================
+    function recalculateAll() {
+      const targetInv = parseInt(document.getElementById('param-target-inv').value, 10) || 12;
+      const alpha = parseFloat(document.getElementById('param-alpha').value) || 0.35;
+
+      STAGE_CONFIG.forEach(cfg => {
+        const s = state.stages[cfg.id];
+        const currentDemand = s.demandEntered && s.incomingOrder !== null ? s.incomingOrder : s.smoothedDemand;
+
+        // 1. Exponentielle Glättung der Nachfrage (dämpft Ausreißer)
+        const forecastDemand = alpha * currentDemand + (1 - alpha) * s.smoothedDemand;
+
+        // 2. Verfügbarer Bestand nach Einlagerung des aktuellen Wareneingangs
+        const availableStock = s.inventory + s.incomingDelay;
+        const totalNeed = currentDemand + s.backlog;
+        const projectedInv = Math.max(0, availableStock - totalNeed);
+        const projectedBacklog = Math.max(0, totalNeed - availableStock);
+
+        // 3. Pipeline-Bestand (alles, was bereits unterwegs ist, inkl. laufendem Transport)
+        const pipeline = s.transportDelay;
+
+        // 4. Zielbestand-Lücke gedämpft schließen (über 2 Runden verteilt -> verhindert Bullwhip!)
+        const inventoryPosition = projectedInv - projectedBacklog + pipeline;
+        const desiredPosition = targetInv + 2 * forecastDemand; // Zielbestand + 2 Wochen Vorlauf-Puffer
+        const adjustment = 0.5 * (desiredPosition - inventoryPosition);
+
+        let rec = Math.round(forecastDemand + adjustment);
+        if (rec < 0) rec = 0;
+
+        s.recommendedOrder = rec;
+        if (!s.orderSubmitted) {
+          s.plannedOrder = rec;
+        }
+      });
+
+      renderAll();
+    }
+
+    // =========================================================================
+    // INTERAKTIVE BENUTZERAKTIONEN (SCRATCH-ARTIGE BUTTONS)
+    // =========================================================================
+    function setRetailerDemand(val) {
+      if (state.finished) return;
+      const cleanVal = Math.max(0, Math.min(99, parseInt(val, 10) || 0));
+      state.stages.eh.incomingOrder = cleanVal;
+      state.stages.eh.demandEntered = true;
+      recalculateAll();
+    }
+
+    function adjustRetailerDemand(delta) {
+      const current = state.stages.eh.incomingOrder || 0;
+      setRetailerDemand(current + delta);
+    }
+
+    function setPlannedOrder(stageId, val) {
+      if (state.finished || state.stages[stageId].orderSubmitted) return;
+      const cleanVal = Math.max(0, Math.min(99, parseInt(val, 10) || 0));
+      state.stages[stageId].plannedOrder = cleanVal;
+      renderAll();
+    }
+
+    function adjustPlannedOrder(stageId, delta) {
+      const current = state.stages[stageId].plannedOrder || 0;
+      setPlannedOrder(stageId, current + delta);
+    }
+
+    function applyRecommendation(stageId) {
+      const s = state.stages[stageId];
+      if (state.finished || s.orderSubmitted) return;
+      s.plannedOrder = s.recommendedOrder;
+      renderAll();
+      showToast(`Empfehlung (${s.recommendedOrder} KK) für ${getStageName(stageId)} übernommen.`);
+    }
+
+    function submitOrder(stageId) {
+      if (state.finished) return;
+      const s = state.stages[stageId];
+      if (!s.demandEntered) {
+        showToast(`Bitte zuerst warten, bis der Bedarf für ${getStageName(stageId)} vorliegt.`);
+        return;
+      }
+
+      s.orderSubmitted = true;
+      const orderQty = s.plannedOrder;
+
+      // Informationsfluss: Bestellung an die vorgelagerte Stufe weiterleiten
+      if (stageId === 'eh') {
+        state.stages.gh.incomingOrder = orderQty;
+        state.stages.gh.demandEntered = true;
+      } else if (stageId === 'gh') {
+        state.stages.di.incomingOrder = orderQty;
+        state.stages.di.demandEntered = true;
+      } else if (stageId === 'di') {
+        state.stages.pr.incomingOrder = orderQty;
+        state.stages.pr.demandEntered = true;
+      }
+
+      recalculateAll();
+      showToast(`✅ ${getStageName(stageId)}: Bestellung über ${orderQty} KK abgeschickt!`);
+    }
+
+    function unlockOrder(stageId) {
+      if (state.finished) return;
+      state.stages[stageId].orderSubmitted = false;
+      renderAll();
+    }
+
+    function acceptAndSubmitAll() {
+      if (state.finished) return;
+      // Nacheinander von Einzelhandel bis Produktion Vorschläge übernehmen & abschicken
+      ['eh', 'gh', 'di', 'pr'].forEach(id => {
+        recalculateAll();
+        const s = state.stages[id];
+        if (!s.orderSubmitted) {
+          s.plannedOrder = s.recommendedOrder;
+          submitOrder(id);
+        }
+      });
+      showToast('⚡ Alle 4 Empfehlungen übernommen und abgeschickt!');
+    }
+
+    // =========================================================================
+    // WOCHENABSCHLUSS & MATERIALFLUSS-SIMULATION (SCHRITTE 1–8)
+    // =========================================================================
+    function completeWeek() {
+      if (state.finished) return;
+      const allSubmitted = STAGE_CONFIG.every(c => state.stages[c.id].orderSubmitted);
+      if (!allSubmitted) {
+        showToast('Bitte zuerst alle 4 Bestellungen abschicken!');
+        return;
+      }
+
+      const alpha = parseFloat(document.getElementById('param-alpha').value) || 0.35;
+      const weekSummary = {
+        week: state.week,
+        customerDemand: state.stages.eh.incomingOrder,
+        weekCost: 0,
+        cumCost: 0
+      };
+
+      // Materialfluss von oben (Produktion) nach unten (Einzelhandel) berechnen,
+      // damit Lieferungen korrekt in den Transport der nachgelagerten Stufe wandern.
+      const shippedThisWeek = {};
+
+      // Zuerst Schritte 1-4 pro Stufe ausführen
+      ['pr', 'di', 'gh', 'eh'].forEach(id => {
+        const s = state.stages[id];
+
+        // Schritt 1: Wareneingang ins Lager einlagern
+        s.inventory += s.incomingDelay;
+
+        // Schritt 3 & 4: Gesamten Bedarf (neue Bestellung + alter Rückstand) bedienen
+        const demand = s.incomingOrder;
+        const totalNeed = demand + s.backlog;
+        const shipped = Math.min(s.inventory, totalNeed);
+
+        s.inventory -= shipped;
+        s.backlog = totalNeed - shipped;
+        shippedThisWeek[id] = shipped;
+
+        // Geglättete Nachfrage aktualisieren
+        s.smoothedDemand = alpha * demand + (1 - alpha) * s.smoothedDemand;
+
+        // Kosten berechnen: 1 € pro Lagerbestand, 2 € pro Rückstand
+        const stageWeekCost = s.inventory * 1 + s.backlog * 2;
+        s.cumCost += stageWeekCost;
+        weekSummary.weekCost += stageWeekCost;
+
+        weekSummary[id] = {
+          inv: s.inventory,
+          back: s.backlog,
+          order: s.plannedOrder,
+          shipped: shipped
+        };
+      });
+
+      // Schritt 2 & 7: Transport -> Wareneingang & neue Lieferungen -> Transport
+      // Produktion erhält nach 2 Wochen exakt ihre bestellte Produktionsmenge (Rohmaterial unbegrenzt)
+      state.stages.pr.incomingDelay = state.stages.pr.transportDelay;
+      state.stages.pr.transportDelay = state.stages.pr.plannedOrder;
+
+      state.stages.di.incomingDelay = state.stages.di.transportDelay;
+      state.stages.di.transportDelay = shippedThisWeek.pr;
+
+      state.stages.gh.incomingDelay = state.stages.gh.transportDelay;
+      state.stages.gh.transportDelay = shippedThisWeek.di;
+
+      state.stages.eh.incomingDelay = state.stages.eh.transportDelay;
+      state.stages.eh.transportDelay = shippedThisWeek.gh;
+
+      const prevCum = state.history[state.history.length - 1].cumCost;
+      weekSummary.cumCost = prevCum + weekSummary.weekCost;
+      state.history.push(weekSummary);
+
+      // Prüfen, ob Woche 26 erreicht wurde
+      if (state.week >= MAX_WEEKS) {
+        state.finished = true;
+        stopTimer();
+        renderAll();
+        showToast(`🎉 Simulation nach 26 Wochen beendet! Gesamtkosten: ${weekSummary.cumCost} €`);
+        return;
+      }
+
+      // Nächste Woche vorbereiten
+      state.week += 1;
+      ['eh', 'gh', 'di', 'pr'].forEach(id => {
+        state.stages[id].orderSubmitted = false;
+        if (id !== 'eh') {
+          state.stages[id].incomingOrder = null;
+          state.stages[id].demandEntered = false;
+        }
+      });
+
+      // Timer für neue Runde auf 60 Sekunden zurücksetzen
+      resetTimer();
+      recalculateAll();
+      showToast(`📅 Woche ${state.week} gestartet!`);
+    }
+
+    // =========================================================================
+    // RENDERING DER UI (KACHELN, CHART, STATISTIKBLATT)
+    // =========================================================================
+    function renderAll() {
+      document.getElementById('week-display').textContent = state.week;
+      const totalCost = state.history[state.history.length - 1].cumCost;
+      document.getElementById('total-cost-display').textContent = totalCost.toLocaleString('de-DE');
+
+      // Benchmark Vergleich aktualisieren
+      document.getElementById('benchmark-current-cost').textContent = `${totalCost.toLocaleString('de-DE')} €`;
+      const diffEl = document.getElementById('benchmark-diff');
+      if (state.history.length === 1) {
+        diffEl.textContent = 'Bereit für Woche 1';
+      } else {
+        const saved = 4576 - totalCost;
+        diffEl.textContent = saved >= 0
+          ? `${saved.toLocaleString('de-DE')} € günstiger als „Team Hoch“`
+          : `${Math.abs(saved).toLocaleString('de-DE')} € über „Team Hoch“`;
+      }
+
+      renderStageCards();
+      renderFooterStatus();
+      renderChart();
+      renderStatsTable();
+    }
+
+    function renderStageCards() {
+      const container = document.getElementById('stages-grid');
+      container.innerHTML = '';
+
+      STAGE_CONFIG.forEach((cfg, index) => {
+        const s = state.stages[cfg.id];
+        const hasBacklog = s.backlog > 0;
+        const readyToOrder = s.demandEntered && !state.finished;
+
+        // Vorschau der aktuellen Runde (Live-Feedback vor dem Abschicken)
+        const availNow = s.inventory + s.incomingDelay;
+        const incomingVal = s.demandEntered && s.incomingOrder !== null ? s.incomingOrder : 0;
+        const totalNeedNow = incomingVal + s.backlog;
+        const estEndInv = Math.max(0, availNow - totalNeedNow);
+        const estEndBack = Math.max(0, totalNeedNow - availNow);
+
+        const card = document.createElement('div');
+        card.className = `stage-card bg-white rounded-2xl border-2 ${s.orderSubmitted ? 'border-emerald-400 shadow-md' : 'border-slate-200 shadow-sm'} flex flex-col justify-between overflow-hidden`;
+
+        card.innerHTML = `
+          <div>
+            <!-- Karten-Header -->
+            <div class="${cfg.badgeBg} text-white px-4 py-3 flex items-center justify-between">
+              <div>
+                <div class="text-[11px] uppercase tracking-wider opacity-85 font-bold">Stufe ${index + 1} • ${cfg.subtitle}</div>
+                <h3 class="text-lg font-extrabold leading-tight">${cfg.name}</h3>
+              </div>
+              <div class="text-right">
+                <div class="text-[11px] opacity-85">Kosten</div>
+                <div class="font-extrabold text-sm">${s.cumCost} €</div>
+              </div>
+            </div>
+
+            <!-- Block 1: Bestände & Zulauf (Transparenz) -->
+            <div class="p-4 space-y-3">
+              <div class="grid grid-cols-2 gap-2">
+                <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
+                  <div class="text-[11px] font-semibold text-slate-500">Lagerbestand</div>
+                  <div class="text-xl font-extrabold text-slate-900">${s.inventory} <span class="text-xs font-normal">KK</span></div>
+                  <div class="text-[10px] text-slate-400">+${s.incomingDelay} KK Zulauf</div>
+                </div>
+                <div class="${hasBacklog ? 'bg-rose-50 border-rose-300' : 'bg-slate-50 border-slate-200'} border rounded-xl p-2.5 text-center">
+                  <div class="text-[11px] font-semibold ${hasBacklog ? 'text-rose-700' : 'text-slate-500'}">Rückstand</div>
+                  <div class="text-xl font-extrabold ${hasBacklog ? 'text-rose-600' : 'text-slate-900'}">${s.backlog} <span class="text-xs font-normal">KK</span></div>
+                  <div class="text-[10px] ${hasBacklog ? 'text-rose-500' : 'text-slate-400'}">Transport: ${s.transportDelay} KK</div>
+                </div>
+              </div>
+
+              <!-- Block 2: Eingehende Bestellung -->
+              <div class="rounded-xl p-3 border ${cfg.isRetailer ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'}">
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="text-xs font-bold text-slate-700">
+                    ${cfg.isRetailer ? '1. Physische Kundenbestellung:' : '1. Eingehende Bestellung:'}
+                  </span>
+                  ${s.demandEntered
+                    ? `<span class="text-xs font-extrabold px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-900">${s.incomingOrder} KK</span>`
+                    : `<span class="text-[11px] font-semibold text-amber-600">Wartet auf Vorstufe...</span>`
+                  }
+                </div>
+
+                ${cfg.isRetailer ? `
+                  <div class="flex items-center gap-1.5 mt-2">
+                    <button onclick="adjustRetailerDemand(-1)" class="block-btn w-9 h-9 rounded-lg bg-white border border-slate-300 font-extrabold text-slate-700 hover:bg-slate-100">-1</button>
+                    <input type="number" value="${s.incomingOrder ?? 4}" min="0" max="99"
+                      onchange="setRetailerDemand(this.value)"
+                      class="w-full h-9 text-center font-extrabold text-base bg-white border border-amber-400 rounded-lg text-slate-900">
+                    <button onclick="adjustRetailerDemand(1)" class="block-btn w-9 h-9 rounded-lg bg-white border border-slate-300 font-extrabold text-slate-700 hover:bg-slate-100">+1</button>
+                  </div>
+                  <div class="grid grid-cols-3 gap-1.5 mt-1.5">
+                    <button onclick="setRetailerDemand(4)" class="block-btn text-xs font-bold py-1 rounded-lg bg-white border border-slate-200 hover:bg-amber-100 text-slate-700">4 KK</button>
+                    <button onclick="setRetailerDemand(8)" class="block-btn text-xs font-bold py-1 rounded-lg bg-white border border-slate-200 hover:bg-amber-100 text-slate-700">8 KK</button>
+                    <button onclick="setRetailerDemand(12)" class="block-btn text-xs font-bold py-1 rounded-lg bg-white border border-slate-200 hover:bg-amber-100 text-slate-700">12 KK</button>
+                  </div>
+                ` : `
+                  <div class="text-[11px] text-slate-500">
+                    ${s.demandEntered
+                      ? `Gesamtbedarf inkl. Rückstand: <strong class="text-slate-800">${totalNeedNow} KK</strong> (Verfügbar: ${availNow} KK)`
+                      : `Wird automatisch ausgefüllt, sobald ${getPrevStageName(cfg.id)} bestellt.`
+                    }
+                  </div>
+                `}
+              </div>
+
+              <!-- Block 3: Recommender Bestellhilfe (Scratch-Style Empfehlungsblock) -->
+              <div class="bg-blue-50 border-2 border-blue-200 rounded-xl p-3 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-extrabold text-blue-900 flex items-center gap-1">
+                    💡 Bestellhilfe
+                  </span>
+                  <span class="text-[11px] font-semibold text-blue-700">
+                    Vorschlag: <strong>${s.recommendedOrder} KK</strong>
+                  </span>
+                </div>
+
+                <button onclick="applyRecommendation('${cfg.id}')"
+                  ${!readyToOrder || s.orderSubmitted ? 'disabled' : ''}
+                  class="block-btn w-full py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs shadow-sm">
+                  Vorschlag übernehmen (${s.recommendedOrder} KK)
+                </button>
+
+                <!-- Manuelle Feinanpassung -->
+                <div class="flex items-center gap-1.5 pt-1">
+                  <button onclick="adjustPlannedOrder('${cfg.id}', -1)"
+                    ${!readyToOrder || s.orderSubmitted ? 'disabled' : ''}
+                    class="block-btn w-9 h-9 rounded-lg bg-white border border-blue-200 font-extrabold text-blue-900 disabled:opacity-40">-1</button>
+                  <input type="number" value="${s.plannedOrder}" min="0" max="99"
+                    ${!readyToOrder || s.orderSubmitted ? 'disabled' : ''}
+                    onchange="setPlannedOrder('${cfg.id}', this.value)"
+                    class="w-full h-9 text-center font-extrabold text-base bg-white border border-blue-300 rounded-lg text-slate-900 disabled:bg-slate-100">
+                  <button onclick="adjustPlannedOrder('${cfg.id}', 1)"
+                    ${!readyToOrder || s.orderSubmitted ? 'disabled' : ''}
+                    class="block-btn w-9 h-9 rounded-lg bg-white border border-blue-200 font-extrabold text-blue-900 disabled:opacity-40">+1</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Block 4: Bestellung abschicken -->
+          <div class="px-4 pb-4">
+            ${s.orderSubmitted ? `
+              <div class="flex items-center gap-2">
+                <div class="flex-1 bg-emerald-100 border border-emerald-300 text-emerald-900 font-extrabold text-xs py-2.5 px-3 rounded-xl text-center">
+                  ✅ Bestellt: ${s.plannedOrder} KK
+                </div>
+                <button onclick="unlockOrder('${cfg.id}')" class="block-btn bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold px-2.5 py-2.5 rounded-xl" title="Bestellung ändern">
+                  ✎
+                </button>
+              </div>
+            ` : `
+              <button onclick="submitOrder('${cfg.id}')"
+                ${!readyToOrder ? 'disabled' : ''}
+                class="block-btn w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold text-sm shadow">
+                Bestellung abschicken (${s.plannedOrder} KK)
+              </button>
+            `}
+          </div>
+        `;
+
+        container.appendChild(card);
+      });
+    }
+
+    function renderFooterStatus() {
+      const submittedCount = STAGE_CONFIG.filter(c => state.stages[c.id].orderSubmitted).length;
+      const nextBtn = document.getElementById('next-week-btn');
+      const titleEl = document.getElementById('round-status-title');
+      const subEl = document.getElementById('round-status-sub');
+      const dotEl = document.getElementById('status-indicator');
+
+      if (state.finished) {
+        nextBtn.disabled = true;
+        nextBtn.textContent = 'Spiel beendet ✔';
+        titleEl.textContent = 'Alle 26 Wochen abgeschlossen!';
+        subEl.textContent = 'Ihr könnt das Ergebnis jetzt im Statistikblatt als CSV/Excel exportieren.';
+        dotEl.className = 'w-4 h-4 rounded-full bg-emerald-500 shrink-0';
+        return;
+      }
+
+      if (submittedCount === 4) {
+        nextBtn.disabled = false;
+        titleEl.textContent = `Alle 4 Bestellungen für Woche ${state.week} liegen vor!`;
+        subEl.textContent = 'Klickt auf „Woche abschließen“, um Lieferungen und Kosten zu verbuchen.';
+        dotEl.className = 'w-4 h-4 rounded-full bg-emerald-500 shrink-0';
+      } else {
+        nextBtn.disabled = true;
+        titleEl.textContent = `${submittedCount} von 4 Bestellungen abgeschickt (Woche ${state.week})`;
+        subEl.textContent = 'Jede Rolle prüft ihren Vorschlag und schickt ihre Bestellung ab.';
+        dotEl.className = 'w-4 h-4 rounded-full bg-amber-400 animate-pulse shrink-0';
+      }
+    }
+
+    // =========================================================================
+    // LIVE SVG CHART (BULLWHIP-TRANSPARENZ)
+    // =========================================================================
+    function renderChart() {
+      const svg = document.getElementById('orders-chart');
+      const width = 800;
+      const height = 240;
+      const padL = 40, padR = 20, padT = 15, padB = 30;
+      const chartW = width - padL - padR;
+      const chartH = height - padT - padB;
+
+      // Maximalwert ermitteln für Y-Achse
+      let maxVal = 16;
+      state.history.forEach(h => {
+        maxVal = Math.max(maxVal, h.customerDemand, h.eh.order, h.gh.order, h.di.order, h.pr.order);
+      });
+      maxVal = Math.ceil(maxVal / 5) * 5;
+
+      let html = '';
+
+      // Horizontale Hilfslinien
+      const steps = 4;
+      for (let i = 0; i <= steps; i++) {
+        const val = Math.round((maxVal / steps) * i);
+        const y = padT + chartH - (val / maxVal) * chartH;
+        html += `<line x1="${padL}" y1="${y}" x2="${width - padR}" y2="${y}" stroke="#e2e8f0" stroke-width="1" />`;
+        html += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#64748b" font-weight="600">${val}</text>`;
+      }
+
+      // X-Achse (Woche 0 bis 26)
+      for (let w = 0; w <= MAX_WEEKS; w += 2) {
+        const x = padL + (w / MAX_WEEKS) * chartW;
+        html += `<text x="${x}" y="${height - 8}" text-anchor="middle" font-size="11" fill="#64748b" font-weight="600">${w}</text>`;
+      }
+
+      // Linien-Helper
+      const drawSeries = (getter, color, strokeW = 2.5, dashed = false) => {
+        if (state.history.length === 0) return '';
+        const points = state.history.map(h => {
+          const x = padL + (h.week / MAX_WEEKS) * chartW;
+          const y = padT + chartH - (getter(h) / maxVal) * chartH;
+          return `${x},${y}`;
+        }).join(' ');
+        const dashAttr = dashed ? 'stroke-dasharray="5,4"' : '';
+        let circles = state.history.map(h => {
+          const x = padL + (h.week / MAX_WEEKS) * chartW;
+          const y = padT + chartH - (getter(h) / maxVal) * chartH;
+          return `<circle cx="${x}" cy="${y}" r="3.5" fill="${color}" />`;
+        }).join('');
+        return `<polyline fill="none" stroke="${color}" stroke-width="${strokeW}" ${dashAttr} points="${points}" />` + circles;
+      };
+
+      html += drawSeries(h => h.customerDemand, '#0f172a', 3, true);
+      html += drawSeries(h => h.eh.order, '#2563eb', 2.5);
+      html += drawSeries(h => h.gh.order, '#059669', 2.5);
+      html += drawSeries(h => h.di.order, '#f59e0b', 2.5);
+      html += drawSeries(h => h.pr.order, '#e11d48', 2.5);
+
+      svg.innerHTML = html;
+    }
+
+    // =========================================================================
+    // DIGITALES STATISTIKBLATT & CSV EXPORT
+    // =========================================================================
+    function renderStatsTable() {
+      const tbody = document.getElementById('stats-table-body');
+      tbody.innerHTML = state.history.slice().reverse().map(row => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2 px-3 font-bold text-slate-900">Woche ${row.week}</td>
+          <td class="py-2 px-3 font-semibold">${row.customerDemand} KK</td>
+          <td class="py-2 px-3">${row.eh.inv} / <span class="${row.eh.back > 0 ? 'text-rose-600 font-bold' : ''}">${row.eh.back}</span> / <strong>${row.eh.order}</strong></td>
+          <td class="py-2 px-3">${row.gh.inv} / <span class="${row.gh.back > 0 ? 'text-rose-600 font-bold' : ''}">${row.gh.back}</span> / <strong>${row.gh.order}</strong></td>
+          <td class="py-2 px-3">${row.di.inv} / <span class="${row.di.back > 0 ? 'text-rose-600 font-bold' : ''}">${row.di.back}</span> / <strong>${row.di.order}</strong></td>
+          <td class="py-2 px-3">${row.pr.inv} / <span class="${row.pr.back > 0 ? 'text-rose-600 font-bold' : ''}">${row.pr.back}</span> / <strong>${row.pr.order}</strong></td>
+          <td class="py-2 px-3 text-right font-semibold">${row.weekCost} €</td>
+          <td class="py-2 px-3 text-right font-extrabold text-slate-900">${row.cumCost} €</td>
+        </tr>
+      `).join('');
+    }
+
+    function exportCSV() {
+      const headers = [
+        'Woche', 'Kundenbedarf',
+        'EH_Lager', 'EH_Rueckstand', 'EH_Bestellung',
+        'GH_Lager', 'GH_Rueckstand', 'GH_Bestellung',
+        'DI_Lager', 'DI_Rueckstand', 'DI_Bestellung',
+        'PR_Lager', 'PR_Rueckstand', 'PR_Bestellung',
+        'Wochenkosten_EUR', 'Gesamtkosten_EUR'
+      ];
+      const rows = state.history.map(r => [
+        r.week, r.customerDemand,
+        r.eh.inv, r.eh.back, r.eh.order,
+        r.gh.inv, r.gh.back, r.gh.order,
+        r.di.inv, r.di.back, r.di.order,
+        r.pr.inv, r.pr.back, r.pr.order,
+        r.weekCost, r.cumCost
+      ].join(';'));
+
+      const csvContent = '\uFEFF' + [headers.join(';'), ...rows].join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `BeerGame_Team1_Statistikblatt_Woche${state.week}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('📥 CSV-Statistikblatt für Excel heruntergeladen!');
+    }
+
+    // =========================================================================
+    // 60-SEKUNDEN RUNDEN-TIMER & HILFSFUNKTIONEN
+    // =========================================================================
+    let timerSeconds = 60;
+    let timerInterval = null;
+
+    function toggleTimer() {
+      const btn = document.getElementById('timer-toggle-btn');
+      if (timerInterval) {
+        stopTimer();
+        btn.textContent = 'Weiter';
+      } else {
+        timerInterval = setInterval(() => {
+          if (timerSeconds > 0) {
+            timerSeconds--;
+            updateTimerUI();
+          } else {
+            stopTimer();
+            showToast('⏰ 1 Minute abgelaufen! Bitte Woche jetzt abschließen.');
+          }
+        }, 1000);
+        btn.textContent = 'Pause';
+      }
+    }
+
+    function stopTimer() {
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
+      document.getElementById('timer-toggle-btn').textContent = 'Start';
+    }
+
+    function resetTimer() {
+      stopTimer();
+      timerSeconds = 60;
+      updateTimerUI();
+    }
+
+    function updateTimerUI() {
+      const display = document.getElementById('timer-display');
+      const mins = String(Math.floor(timerSeconds / 60)).padStart(2, '0');
+      const secs = String(timerSeconds % 60).padStart(2, '0');
+      display.textContent = `${mins}:${secs}`;
+      if (timerSeconds <= 15) {
+        display.className = 'text-lg sm:text-xl font-extrabold font-mono text-rose-400 animate-pulse';
+      } else {
+        display.className = 'text-lg sm:text-xl font-extrabold font-mono text-emerald-400';
+      }
+    }
+
+    function switchTab(tab) {
+      const chartsTab = document.getElementById('tab-charts');
+      const logTab = document.getElementById('tab-log');
+      const btnCharts = document.getElementById('tab-btn-charts');
+      const btnLog = document.getElementById('tab-btn-log');
+
+      if (tab === 'charts') {
+        chartsTab.classList.remove('hidden');
+        logTab.classList.add('hidden');
+        btnCharts.className = 'px-5 py-3.5 text-sm font-bold border-b-2 border-blue-600 text-blue-700 bg-white';
+        btnLog.className = 'px-5 py-3.5 text-sm font-bold border-b-2 border-transparent text-slate-600 hover:text-slate-900';
+      } else {
+        chartsTab.classList.add('hidden');
+        logTab.classList.remove('hidden');
+        btnLog.className = 'px-5 py-3.5 text-sm font-bold border-b-2 border-blue-600 text-blue-700 bg-white';
+        btnCharts.className = 'px-5 py-3.5 text-sm font-bold border-b-2 border-transparent text-slate-600 hover:text-slate-900';
+      }
+    }
+
+    function getStageName(id) {
+      return STAGE_CONFIG.find(c => c.id === id)?.name || id;
+    }
+
+    function getPrevStageName(id) {
+      const map = { gh: 'Einzelhandel', di: 'Großhandel', pr: 'Distribution' };
+      return map[id] || '';
+    }
+
+    let toastTimeout = null;
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.classList.remove('translate-y-20', 'opacity-0');
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        toast.classList.add('translate-y-20', 'opacity-0');
+      }, 3000);
+    }
+
+    function openResetModal() {
+      const modal = document.getElementById('reset-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeResetModal() {
+      const modal = document.getElementById('reset-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function confirmReset() {
+      closeResetModal();
+      resetTimer();
+      initState();
+      showToast('↺ Simulation auf Woche 1 zurückgesetzt.');
+    }
+
+    // Start beim Laden der Seite
+    window.onload = function () {
+      initState();
+    };
+  </script>
+</body>
+</html>
