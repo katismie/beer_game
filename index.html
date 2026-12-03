@@ -1002,45 +1002,25 @@
 
     const ROOM_CONNECT_TIMEOUT_MS = 45000;
 
-    async function roomPeerOptions() {
-      const relayOnly = new URLSearchParams(location.search).get('relay') === '1';
-      const iceServers = [
-        { urls: 'stun:stun.l.google.com:19302' },
-        {
-          urls: [
-            'turn:eu-0.turn.peerjs.com:3478',
-            'turn:eu-0.turn.peerjs.com:3478?transport=tcp',
-            'turn:us-0.turn.peerjs.com:3478',
-            'turn:us-0.turn.peerjs.com:3478?transport=tcp'
-          ],
-          username: 'peerjs',
-          credential: 'peerjsp'
+    function roomPeerOptions() {
+      return {
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            {
+              urls: [
+                'turn:eu-0.turn.peerjs.com:3478',
+                'turn:eu-0.turn.peerjs.com:3478?transport=tcp',
+                'turn:us-0.turn.peerjs.com:3478',
+                'turn:us-0.turn.peerjs.com:3478?transport=tcp'
+              ],
+              username: 'peerjs',
+              credential: 'peerjsp'
+            }
+          ]
         }
-      ];
-
-      try {
-        // Open Relay publishes this static-auth value for its public TURN service.
-        const encoder = new TextEncoder();
-        const key = await crypto.subtle.importKey('raw', encoder.encode('openrelayprojectsecret'),
-          { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
-        const expires = Math.floor(Date.now() / 1000) + 3600;
-        const username = expires + ':beer-game-' + crypto.randomUUID();
-        const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(username));
-        iceServers.push({
-          urls: [
-            'turn:staticauth.openrelay.metered.ca:443?transport=tcp',
-            'turns:staticauth.openrelay.metered.ca:443?transport=tcp'
-          ],
-          username,
-          credential: btoa(String.fromCharCode(...new Uint8Array(signature)))
-        });
-      } catch {
-        // PeerJS relays are still available if the browser cannot generate Open Relay credentials.
-      }
-
-      return { config: { iceServers, iceTransportPolicy: relayOnly ? 'relay' : 'all' } };
+      };
     }
-
     const guests = new Set();
     let peer = null;
     let hostConnection = null;
@@ -1168,7 +1148,7 @@
       document.querySelector('[onclick="openResetModal()"]').disabled = true;
     }
 
-    async function startRoom(invitationId) {
+    function startRoom(invitationId) {
       if (peer || roomJoinButton.disabled) return;
       if (typeof Peer === 'undefined') {
         roomStatus.textContent = 'Online-Verbindung nicht verfügbar. Bitte Seite neu laden.';
@@ -1180,7 +1160,7 @@
       roomCreate.disabled = true;
       roomJoinButton.disabled = true;
       roomStatus.textContent = 'Verbindung wird aufgebaut …';
-      const options = await roomPeerOptions();
+      const options = roomPeerOptions();
       peer = joiningRoom ? new Peer(options) : new Peer(roomId, options);
       const activePeer = peer;
       let roomOpened = false;
