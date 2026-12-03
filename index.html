@@ -98,6 +98,7 @@
       </form>
       <button id="room-copy-code" type="button" hidden class="rounded-lg bg-blue-100 px-3 py-2 text-sm font-bold text-blue-800"></button>
       <a id="room-invite" hidden class="rounded-lg bg-blue-100 px-3 py-2 text-sm font-bold text-blue-800">Einladungslink kopieren</a>
+      <span id="room-join-clock" hidden class="text-sm font-mono text-slate-700"></span>
       <span id="room-status" role="status" class="text-sm text-slate-700">Lokal · Online-Raum für bis zu vier Personen erstellen</span>
     </section>
 
@@ -977,6 +978,10 @@
     const roomCodePattern = /^[A-HJ-NP-Z2-9]{8}$/;
     const roomIdPattern = /^beer-game-(?:[a-f0-9-]{36}|[A-HJ-NP-Z2-9]{8})$/;
     let activeRoomCode = '';
+    const ROOM_JOIN_WINDOW_MS = 3 * 60 * 1000;
+    const roomJoinClock = document.getElementById('room-join-clock');
+    let roomJoinDeadline = 0;
+    let roomJoinInterval = null;
 
     function makeRoomCode() {
       return Array.from(crypto.getRandomValues(new Uint8Array(8)), value => codeAlphabet[value & 31]).join('');
@@ -1064,11 +1069,34 @@
 
     function showHostStatus() {
       const count = guests.size + 1;
-      roomStatus.textContent = 'Online-Raum · ' + count + ' verbunden · Tab geöffnet lassen';
+      const status = Date.now() >= roomJoinDeadline ? 'Beitritt geschlossen' : 'Tab geöffnet lassen';
+      roomStatus.textContent = 'Online-Raum · ' + count + ' verbunden · ' + status;
+    }
+
+    function updateRoomJoinClock() {
+      const secondsLeft = Math.max(0, Math.ceil((roomJoinDeadline - Date.now()) / 1000));
+      if (secondsLeft === 0) {
+        clearInterval(roomJoinInterval);
+        roomJoinInterval = null;
+        roomJoinClock.hidden = true;
+        roomCopyCode.hidden = true;
+        roomInvite.hidden = true;
+        showHostStatus();
+        return;
+      }
+
+      const minutes = Math.floor(secondsLeft / 60);
+      const seconds = String(secondsLeft % 60).padStart(2, '0');
+      roomJoinClock.textContent = 'Beitritt noch ' + minutes + ':' + seconds;
+      roomJoinClock.hidden = false;
     }
 
     function acceptRoomGuest(connection) {
       connection.on('open', () => {
+        if (Date.now() >= roomJoinDeadline) {
+          sendRoomMessage(connection, { type: 'join-expired' });
+          return;
+        }
         if (guests.size >= 3) {
           sendRoomMessage(connection, { type: 'full' });
           return;
@@ -1133,6 +1161,7 @@
       const options = roomPeerOptions();
       peer = joiningRoom ? new Peer(options) : new Peer(roomId, options);
       const activePeer = peer;
+      let roomOpened = false;
 
       function failRoom(text) {
         if (peer !== activePeer) return;
@@ -1150,14 +1179,14 @@
       }
 
       const connectTimeout = setTimeout(() => {
-        if (joiningRoom ? !hostConnection?.readyForGame : roomInvite.hidden) {
+        if (joiningRoom ? !hostConnection?.readyForGame : !roomOpened) {
           failRoom('Zeitüberschreitung. Prüfe, ob der Raum geöffnet ist, und versuche es erneut.');
         }
       }, 20000);
 
       peer.on('error', error => {
         clearTimeout(connectTimeout);
-        if (!joiningRoom && !roomInvite.hidden) {
+        if (!joiningRoom && roomOpened) {
           roomStatus.textContent = 'Neue Verbindungen sind zurzeit nicht verfügbar.';
         } else {
           const messages = {
@@ -1177,6 +1206,11 @@
         peer.on('connection', acceptRoomGuest);
         peer.on('open', () => {
           clearTimeout(connectTimeout);
+          if (roomOpened) return;
+          roomOpened = true;
+          roomJoinDeadline = Date.now() + ROOM_JOIN_WINDOW_MS;
+          updateRoomJoinClock();
+          roomJoinInterval = setInterval(updateRoomJoinClock, 1000);
           const invitation = new URL(location.href);
           invitation.hash = 'room=' + roomId;
           roomInvite.href = invitation.href;
@@ -1195,7 +1229,10 @@
         hostConnection = connection;
         connection.on('data', message => {
           if (hostConnection !== connection) return;
-          if (message?.type === 'full') {
+          if (message?.type === 'join-expired') {
+            clearTimeout(connectTimeout);
+            failRoom('Das 3-Minuten-Fenster ist abgelaufen. Bitte den Gastgeber um einen neuen Raumcode.');
+          } else if (message?.type === 'full') {
             clearTimeout(connectTimeout);
             failRoom('Der Raum ist voll (maximal vier Personen).');
           } else if (message?.type === 'state') {
