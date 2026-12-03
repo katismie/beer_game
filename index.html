@@ -91,6 +91,12 @@
   <main class="max-w-7xl w-full mx-auto px-4 py-5 flex-1 space-y-6">
     <section aria-label="Online-Spiel" class="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap items-center gap-3">
       <button id="room-create" type="button" class="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Online-Raum erstellen</button>
+      <form id="room-join" class="flex flex-wrap items-center gap-2">
+        <label for="room-code-input" class="text-sm font-semibold">Raumcode</label>
+        <input id="room-code-input" type="text" maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH" required class="w-32 rounded-lg border border-slate-400 px-2 py-1.5 font-mono uppercase">
+        <button id="room-join-button" type="submit" class="rounded-lg bg-slate-800 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Beitreten</button>
+      </form>
+      <button id="room-copy-code" type="button" hidden class="rounded-lg bg-blue-100 px-3 py-2 text-sm font-bold text-blue-800"></button>
       <a id="room-invite" hidden class="rounded-lg bg-blue-100 px-3 py-2 text-sm font-bold text-blue-800">Einladungslink kopieren</a>
       <span id="room-status" role="status" class="text-sm text-slate-700">Lokal · Online-Raum für bis zu vier Personen erstellen</span>
     </section>
@@ -963,7 +969,51 @@
     const roomStatus = document.getElementById('room-status');
     const roomCreate = document.getElementById('room-create');
     const roomInvite = document.getElementById('room-invite');
-    const roomIdPattern = /^beer-game-[a-f0-9-]{36}$/;
+    const roomJoin = document.getElementById('room-join');
+    const roomCodeInput = document.getElementById('room-code-input');
+    const roomJoinButton = document.getElementById('room-join-button');
+    const roomCopyCode = document.getElementById('room-copy-code');
+    const codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const roomCodePattern = /^[A-HJ-NP-Z2-9]{8}$/;
+    const roomIdPattern = /^beer-game-(?:[a-f0-9-]{36}|[A-HJ-NP-Z2-9]{8})$/;
+    let activeRoomCode = '';
+
+    function makeRoomCode() {
+      return Array.from(crypto.getRandomValues(new Uint8Array(8)), value => codeAlphabet[value & 31]).join('');
+    }
+
+    function formatRoomCode(code) {
+      return code.slice(0, 4) + '-' + code.slice(4);
+    }
+
+    async function copyRoomText(value, success) {
+      try {
+        await navigator.clipboard.writeText(value);
+        showToast(success);
+      } catch {
+        window.prompt('Kopieren:', value);
+      }
+    }
+
+    function roomPeerOptions() {
+      return {
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            {
+              urls: [
+                'turn:eu-0.turn.peerjs.com:3478',
+                'turn:eu-0.turn.peerjs.com:3478?transport=tcp',
+                'turn:us-0.turn.peerjs.com:3478',
+                'turn:us-0.turn.peerjs.com:3478?transport=tcp'
+              ],
+              username: 'peerjs',
+              credential: 'peerjsp'
+            }
+          ]
+        }
+      };
+    }
     const guests = new Set();
     let peer = null;
     let hostConnection = null;
@@ -997,6 +1047,7 @@
       const redraw = !hostConnection.readyForGame || JSON.stringify(state) !== JSON.stringify(message.game);
       hostConnection.readyForGame = true;
       roomCreate.hidden = true;
+      roomJoin.hidden = true;
       state = message.game;
       roomEpoch = message.epoch;
       document.getElementById('param-target-inv').value = message.target;
@@ -1074,10 +1125,13 @@
         return;
       }
       joiningRoom = Boolean(invitationId);
-      const roomId = invitationId || 'beer-game-' + crypto.randomUUID();
+      activeRoomCode = joiningRoom ? invitationId.slice('beer-game-'.length) : makeRoomCode();
+      const roomId = invitationId || 'beer-game-' + activeRoomCode;
       roomCreate.disabled = true;
+      roomJoinButton.disabled = true;
       roomStatus.textContent = 'Verbindung wird aufgebaut …';
-      peer = joiningRoom ? new Peer() : new Peer(roomId);
+      const options = roomPeerOptions();
+      peer = joiningRoom ? new Peer(options) : new Peer(roomId, options);
       const activePeer = peer;
 
       function failRoom(text) {
@@ -1087,23 +1141,32 @@
         activePeer.destroy();
         guests.clear();
         roomInvite.hidden = true;
+        roomCopyCode.hidden = true;
+        roomJoin.hidden = false;
+        roomJoinButton.disabled = false;
         roomCreate.disabled = false;
-        roomCreate.hidden = false;
+        roomCreate.hidden = joiningRoom;
         roomStatus.textContent = text;
       }
 
       const connectTimeout = setTimeout(() => {
         if (joiningRoom ? !hostConnection?.readyForGame : roomInvite.hidden) {
-          failRoom('Verbindung fehlgeschlagen. Bitte erneut versuchen.');
+          failRoom('Zeitüberschreitung. Prüfe, ob der Raum geöffnet ist, und versuche es erneut.');
         }
       }, 20000);
 
-      peer.on('error', () => {
+      peer.on('error', error => {
         clearTimeout(connectTimeout);
         if (!joiningRoom && !roomInvite.hidden) {
           roomStatus.textContent = 'Neue Verbindungen sind zurzeit nicht verfügbar.';
         } else {
-          failRoom('Verbindung fehlgeschlagen. Ist der Raum beim Gastgeber noch geöffnet?');
+          const messages = {
+            'peer-unavailable': 'Raum nicht gefunden. Prüfe den Code und ob der Gastgeber den Tab geöffnet hat.',
+            'unavailable-id': 'Raumcode bereits vergeben. Erstelle den Raum erneut.',
+            'browser-incompatible': 'Dieser Browser unterstützt keine Online-Partie.',
+            'webrtc': 'Die Spielverbindung konnte nicht aufgebaut werden. Versuche es über ein anderes Netz.'
+          };
+          failRoom(messages[error.type] || 'Verbindungsdienst nicht erreichbar. Bitte erneut versuchen.');
         }
       });
       peer.on('disconnected', () => {
@@ -1118,6 +1181,9 @@
           invitation.hash = 'room=' + roomId;
           roomInvite.href = invitation.href;
           roomInvite.hidden = false;
+          roomCopyCode.hidden = false;
+          roomCopyCode.textContent = 'Code kopieren · ' + formatRoomCode(activeRoomCode);
+          roomJoin.hidden = true;
           roomCreate.hidden = true;
           showHostStatus();
         });
@@ -1139,7 +1205,7 @@
         });
         const disconnected = () => {
           clearTimeout(connectTimeout);
-          failRoom('Verbindung getrennt. Klicke auf „Raum beitreten“, um es erneut zu versuchen.');
+          failRoom('Verbindung getrennt. Klicke auf „Beitreten“, um es erneut zu versuchen.');
         };
         connection.on('close', disconnected);
         connection.on('error', disconnected);
@@ -1194,21 +1260,41 @@
     window.onload = function () {
       initState();
       const invitationId = new URLSearchParams(location.hash.slice(1)).get('room');
+      let legacyInvitation = null;
       if (roomIdPattern.test(invitationId || '')) {
-        joiningRoom = true;
+        const code = invitationId.slice('beer-game-'.length);
+        if (roomCodePattern.test(code)) {
+          roomCodeInput.value = formatRoomCode(code);
+        } else {
+          legacyInvitation = invitationId;
+          roomCodeInput.required = false;
+        }
         configureRoomControls();
-        roomCreate.textContent = 'Raum beitreten';
+        roomCreate.hidden = true;
         startRoom(invitationId);
       }
-      roomCreate.addEventListener('click', () => startRoom(invitationId));
-      roomInvite.addEventListener('click', async event => {
+      roomCreate.addEventListener('click', () => startRoom());
+      roomJoin.addEventListener('submit', event => {
         event.preventDefault();
-        try {
-          await navigator.clipboard.writeText(roomInvite.href);
-          showToast('Einladungslink kopiert.');
-        } catch {
-          window.prompt('Einladungslink kopieren:', roomInvite.href);
+        const code = roomCodeInput.value.toUpperCase().replace(/[\s-]/g, '');
+        if (!code && legacyInvitation) {
+          startRoom(legacyInvitation);
+          return;
         }
+        if (!roomCodePattern.test(code)) {
+          roomStatus.textContent = 'Gib den achtstelligen Raumcode ein, zum Beispiel ABCD-EFGH.';
+          return;
+        }
+        configureRoomControls();
+        roomCreate.hidden = true;
+        startRoom('beer-game-' + code);
+      });
+      roomCopyCode.addEventListener('click', () => {
+        copyRoomText(formatRoomCode(activeRoomCode), 'Raumcode kopiert.');
+      });
+      roomInvite.addEventListener('click', event => {
+        event.preventDefault();
+        copyRoomText(roomInvite.href, 'Einladungslink kopiert.');
       });
     };
   </script>
